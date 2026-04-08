@@ -11,7 +11,9 @@ import pytest
 import torch
 
 from run import (
+    compute_pca,
     compute_pca_features,
+    export_features,
     extract_features,
     get_device,
     load_video_frames,
@@ -178,3 +180,70 @@ class TestRenderVideo:
         assert stream.width == IMG_SIZE * 2
         assert stream.height == IMG_SIZE
         container.close()
+
+
+class TestExportFeatures:
+    def _make_mock_data(self, synthetic_video, num_frames=8):
+        """Helper: load video, create mock features and original_frames."""
+        import torchvision.transforms.functional as TF
+        frames = load_video_frames(synthetic_video, num_frames=num_frames)
+        original_frames = TF.resize(frames, [IMG_SIZE, IMG_SIZE], antialias=True)
+        num_temporal = frames.shape[0] // TUBELET_SIZE
+        n_tokens = num_temporal * PATCHES_PER_SIDE * PATCHES_PER_SIDE
+        features = torch.randn(1, n_tokens, 768)
+        return features, original_frames, num_temporal
+
+    def test_creates_files(self, synthetic_video, tmp_path):
+        features, original_frames, num_temporal = self._make_mock_data(synthetic_video)
+        export_dir = str(tmp_path / "export")
+        export_features(features, original_frames, num_temporal, export_dir, num_components=8)
+
+        assert os.path.isfile(os.path.join(export_dir, "meta.json"))
+        assert os.path.isfile(os.path.join(export_dir, "pca_features.bin"))
+        assert os.path.isfile(os.path.join(export_dir, "pca_transform.json"))
+        assert os.path.isdir(os.path.join(export_dir, "frames"))
+
+    def test_meta_format(self, synthetic_video, tmp_path):
+        features, original_frames, num_temporal = self._make_mock_data(synthetic_video)
+        export_dir = str(tmp_path / "export")
+        export_features(features, original_frames, num_temporal, export_dir, num_components=8)
+
+        import json
+        with open(os.path.join(export_dir, "meta.json")) as f:
+            meta = json.load(f)
+        assert meta["num_temporal"] == num_temporal
+        assert meta["h_patches"] == PATCHES_PER_SIDE
+        assert meta["w_patches"] == PATCHES_PER_SIDE
+        assert meta["num_components"] == 8
+        assert meta["num_frames"] == 8
+
+    def test_features_binary_size(self, synthetic_video, tmp_path):
+        num_components = 8
+        features, original_frames, num_temporal = self._make_mock_data(synthetic_video)
+        export_dir = str(tmp_path / "export")
+        export_features(features, original_frames, num_temporal, export_dir, num_components=num_components)
+
+        bin_path = os.path.join(export_dir, "pca_features.bin")
+        expected_size = num_temporal * PATCHES_PER_SIDE * PATCHES_PER_SIDE * num_components * 4  # float32
+        assert os.path.getsize(bin_path) == expected_size
+
+    def test_frames_count(self, synthetic_video, tmp_path):
+        features, original_frames, num_temporal = self._make_mock_data(synthetic_video)
+        export_dir = str(tmp_path / "export")
+        export_features(features, original_frames, num_temporal, export_dir, num_components=8)
+
+        frames_dir = os.path.join(export_dir, "frames")
+        jpgs = [f for f in os.listdir(frames_dir) if f.endswith(".jpg")]
+        assert len(jpgs) == 8  # num_frames
+
+    def test_transform_has_variance(self, synthetic_video, tmp_path):
+        features, original_frames, num_temporal = self._make_mock_data(synthetic_video)
+        export_dir = str(tmp_path / "export")
+        export_features(features, original_frames, num_temporal, export_dir, num_components=8)
+
+        import json
+        with open(os.path.join(export_dir, "pca_transform.json")) as f:
+            transform = json.load(f)
+        assert len(transform["eigenvalues"]) == 8
+        assert len(transform["explained_variance_ratio"]) == 8
+        assert sum(transform["explained_variance_ratio"]) > 0.5  # should explain most variance

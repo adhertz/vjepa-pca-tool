@@ -118,3 +118,31 @@ class TestFullPipeline:
         assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
         assert os.path.isfile(video_path)
         assert os.path.getsize(video_path) > 1000
+
+    def test_cli_export(self, tmp_path):
+        export_dir = str(tmp_path / "export_data")
+        png_path = str(tmp_path / "cli_test.png")
+        result = subprocess.run(
+            [
+                sys.executable,
+                "run.py",
+                self.video_path,
+                "--num-frames", "8",
+                "--output", png_path,
+                "--export", export_dir,
+                "--num-components", "16",
+                "--no-show",
+                "--device", "cpu",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
+        assert os.path.isfile(os.path.join(export_dir, "meta.json"))
+        assert os.path.isfile(os.path.join(export_dir, "pca_features.bin"))
+        assert os.path.isfile(os.path.join(export_dir, "pca_transform.json"))
+        assert os.path.isdir(os.path.join(export_dir, "frames"))
+        # Check frame count
+        jpgs = [f for f in os.listdir(os.path.join(export_dir, "frames")) if f.endswith(".jpg")]
+        assert len(jpgs) == 8

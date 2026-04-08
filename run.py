@@ -40,6 +40,8 @@ def parse_args(argv=None):
     parser.add_argument("--no-show", action="store_true", help="Don't display the plot, just save it")
     parser.add_argument("--video-output", type=str, default=None, help="Output side-by-side video path (e.g. output.mp4)")
     parser.add_argument("--fps", type=int, default=8, help="FPS for video output (default: 8)")
+    parser.add_argument("--export", type=str, default=None, help="Export features to directory for interactive explorer")
+    parser.add_argument("--num-components", type=int, default=32, help="Number of PCA components for export (default: 32)")
     return parser.parse_args(argv)
 
 
@@ -179,6 +181,35 @@ def extract_features(encoder, video_tensor, device):
     return features.cpu()
 
 
+def compute_pca(features, num_components=3):
+    """Compute PCA on patch features.
+
+    Args:
+        features: (1, N, D) tensor
+        num_components: number of PCA components to compute
+
+    Returns:
+        projected: (N, num_components) tensor, each component normalized to [0, 1]
+        eigenvalues: (num_components,) tensor
+        mean: (D,) tensor — feature mean used for centering
+    """
+    tokens = features.squeeze(0).float().cpu()  # (N, D)
+    mean = tokens.mean(dim=0)
+    centered = tokens - mean.unsqueeze(0)
+
+    U, S, V = torch.pca_lowrank(centered, q=num_components)
+    projected = centered @ V[:, :num_components]  # (N, num_components)
+
+    # Normalize each component to [0, 1]
+    for i in range(num_components):
+        col = projected[:, i]
+        lo, hi = col.min(), col.max()
+        projected[:, i] = (col - lo) / (hi - lo + 1e-8)
+
+    eigenvalues = S[:num_components] ** 2
+    return projected, eigenvalues, mean
+
+
 def compute_pca_features(features, num_temporal, h_patches=PATCHES_PER_SIDE, w_patches=PATCHES_PER_SIDE):
     """Compute PCA on patch features and map to RGB.
 
@@ -191,22 +222,7 @@ def compute_pca_features(features, num_temporal, h_patches=PATCHES_PER_SIDE, w_p
     Returns:
         pca_maps: numpy array of shape (num_temporal, h_patches, w_patches, 3) in [0, 1]
     """
-    tokens = features.squeeze(0).float().cpu()  # (N, 768)
-
-    # Center
-    tokens = tokens - tokens.mean(dim=0, keepdim=True)
-
-    # PCA via low-rank approximation
-    U, S, V = torch.pca_lowrank(tokens, q=3)
-    projected = tokens @ V[:, :3]  # (N, 3)
-
-    # Normalize each component to [0, 1]
-    for i in range(3):
-        col = projected[:, i]
-        lo, hi = col.min(), col.max()
-        projected[:, i] = (col - lo) / (hi - lo + 1e-8)
-
-    # Reshape to spatial maps
+    projected, _, _ = compute_pca(features, num_components=3)
     pca_maps = projected.reshape(num_temporal, h_patches, w_patches, 3).numpy()
     return pca_maps
 
@@ -319,6 +335,74 @@ def render_video(original_frames, pca_maps, num_temporal, output_path, fps=8):
     print(f"Saved video to {output_path}")
 
 
+def export_features(features, original_frames, num_temporal, export_dir, num_components=32):
+    """Export PCA features and frames for the interactive explorer.
+
+    Creates:
+        export_dir/meta.json          - dimensions metadata
+        export_dir/pca_features.bin   - Float32 binary (num_temporal, 24, 24, num_components)
+        export_dir/pca_transform.json - eigenvalues and explained variance
+        export_dir/frames/frame_NNN.jpg - original frames as JPEG
+    """
+    import json
+    from PIL import Image
+
+    os.makedirs(export_dir, exist_ok=True)
+    frames_dir = os.path.join(export_dir, "frames")
+    os.makedirs(frames_dir, exist_ok=True)
+
+    # Compute PCA with more components
+    print(f"Computing PCA with {num_components} components...")
+    projected, eigenvalues, mean = compute_pca(features, num_components=num_components)
+
+    # Reshape to spatial: (num_temporal, h, w, num_components)
+    pca_spatial = projected.reshape(num_temporal, PATCHES_PER_SIDE, PATCHES_PER_SIDE, num_components)
+
+    # Save binary features (float32, little-endian, row-major)
+    bin_path = os.path.join(export_dir, "pca_features.bin")
+    pca_spatial.numpy().astype(np.float32).tofile(bin_path)
+    print(f"  Saved {bin_path} ({os.path.getsize(bin_path) / 1024:.0f} KB)")
+
+    # Save metadata
+    num_frames = original_frames.shape[0]
+    meta = {
+        "num_frames": int(num_frames),
+        "num_temporal": int(num_temporal),
+        "h_patches": PATCHES_PER_SIDE,
+        "w_patches": PATCHES_PER_SIDE,
+        "num_components": num_components,
+        "img_size": IMG_SIZE,
+        "patch_size": PATCH_SIZE,
+        "tubelet_size": TUBELET_SIZE,
+    }
+    meta_path = os.path.join(export_dir, "meta.json")
+    with open(meta_path, "w") as f:
+        json.dump(meta, f, indent=2)
+    print(f"  Saved {meta_path}")
+
+    # Save PCA transform info
+    total_var = eigenvalues.sum().item()
+    explained = (eigenvalues / total_var).tolist() if total_var > 0 else [0.0] * num_components
+    transform = {
+        "eigenvalues": eigenvalues.tolist(),
+        "explained_variance_ratio": explained,
+    }
+    transform_path = os.path.join(export_dir, "pca_transform.json")
+    with open(transform_path, "w") as f:
+        json.dump(transform, f, indent=2)
+    print(f"  Saved {transform_path}")
+
+    # Save frames as JPEG
+    print(f"  Saving {num_frames} frames...")
+    for i in range(num_frames):
+        frame_np = (original_frames[i].permute(1, 2, 0).numpy() * 255).clip(0, 255).astype(np.uint8)
+        img = Image.fromarray(frame_np)
+        img.save(os.path.join(frames_dir, f"frame_{i:03d}.jpg"), quality=90)
+    print(f"  Saved frames to {frames_dir}/")
+
+    print(f"Export complete: {export_dir}")
+
+
 def main(argv=None):
     args = parse_args(argv)
 
@@ -366,6 +450,10 @@ def main(argv=None):
     if args.video_output:
         print("Rendering side-by-side video...")
         render_video(original_frames, pca_maps, num_temporal, args.video_output, fps=args.fps)
+
+    # Export for interactive explorer
+    if args.export:
+        export_features(features, original_frames, num_temporal, args.export, num_components=args.num_components)
 
 
 if __name__ == "__main__":

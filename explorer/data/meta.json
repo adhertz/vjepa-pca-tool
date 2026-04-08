@@ -1,0 +1,10 @@
+{
+  "num_frames": 48,
+  "num_temporal": 24,
+  "h_patches": 24,
+  "w_patches": 24,
+  "num_components": 32,
+  "img_size": 384,
+  "patch_size": 16,
+  "tubelet_size": 2
+}

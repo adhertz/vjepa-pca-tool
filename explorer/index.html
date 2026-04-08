@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>V-JEPA 2.1 Feature Explorer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: #1a1a2e;
+    color: #e0e0e0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 20px;
+  }
+  h1 {
+    font-size: 1.3em;
+    margin-bottom: 16px;
+    color: #a0c4ff;
+  }
+  #loading {
+    margin-top: 40px;
+    font-size: 1.1em;
+    color: #888;
+  }
+  #app { display: none; width: 100%; max-width: 900px; }
+  #app.loaded { display: flex; flex-direction: column; align-items: center; }
+
+  .viewer {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .panel {
+    position: relative;
+    width: 384px;
+    height: 384px;
+  }
+  .panel canvas, .panel img {
+    width: 384px;
+    height: 384px;
+    border-radius: 6px;
+  }
+  .panel .label {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    background: rgba(0,0,0,0.6);
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 0.8em;
+  }
+  #pca-canvas {
+    image-rendering: pixelated;
+  }
+  #overlay-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 384px;
+    height: 384px;
+    border-radius: 6px;
+    pointer-events: none;
+  }
+
+  .controls {
+    width: 100%;
+    max-width: 792px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    background: #16213e;
+    padding: 16px;
+    border-radius: 8px;
+  }
+  .control-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .control-row label {
+    min-width: 70px;
+    font-size: 0.85em;
+    color: #aaa;
+  }
+  .control-row input[type="range"] {
+    flex: 1;
+    accent-color: #a0c4ff;
+  }
+  .control-row select {
+    background: #1a1a2e;
+    color: #e0e0e0;
+    border: 1px solid #444;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 0.85em;
+  }
+  .control-row .value {
+    min-width: 50px;
+    text-align: right;
+    font-size: 0.85em;
+    font-variant-numeric: tabular-nums;
+  }
+  .component-selectors {
+    display: flex;
+    gap: 16px;
+  }
+  .component-selectors .channel {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .channel-r { color: #ff6b6b; }
+  .channel-g { color: #51cf66; }
+  .channel-b { color: #74c0fc; }
+  button {
+    background: #16213e;
+    color: #a0c4ff;
+    border: 1px solid #a0c4ff;
+    padding: 4px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.85em;
+  }
+  button:hover { background: #1a3a5c; }
+  button.active { background: #a0c4ff; color: #1a1a2e; }
+
+  .variance-bar {
+    display: flex;
+    gap: 1px;
+    height: 20px;
+    width: 100%;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .variance-bar .bar {
+    height: 100%;
+    min-width: 2px;
+    transition: opacity 0.2s;
+  }
+  .variance-bar .bar.active { opacity: 1; }
+  .variance-bar .bar.inactive { opacity: 0.25; }
+  .info {
+    font-size: 0.75em;
+    color: #666;
+    margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+<h1>V-JEPA 2.1 Feature Explorer</h1>
+<div id="loading">Loading features...</div>
+<div id="app">
+  <div class="viewer">
+    <div class="panel">
+      <img id="frame-img" alt="Original frame">
+      <div id="overlay-canvas-wrap" style="position:absolute;top:0;left:0;">
+        <canvas id="overlay-canvas" width="384" height="384"></canvas>
+      </div>
+      <div class="label">Original + PCA overlay</div>
+    </div>
+    <div class="panel">
+      <canvas id="pca-canvas" width="24" height="24"></canvas>
+      <div class="label">PCA Feature Map</div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="control-row">
+      <label>Frame</label>
+      <button id="btn-prev">&lt;</button>
+      <input type="range" id="timeline" min="0" value="0">
+      <button id="btn-next">&gt;</button>
+      <button id="btn-play">Play</button>
+      <span class="value" id="frame-label">0 / 0</span>
+    </div>
+
+    <div class="control-row">
+      <label>Opacity</label>
+      <input type="range" id="opacity" min="0" max="100" value="50">
+      <span class="value" id="opacity-label">50%</span>
+    </div>
+
+    <div class="control-row">
+      <label>Components</label>
+      <div class="component-selectors">
+        <div class="channel channel-r">R: <select id="sel-r"></select></div>
+        <div class="channel channel-g">G: <select id="sel-g"></select></div>
+        <div class="channel channel-b">B: <select id="sel-b"></select></div>
+      </div>
+    </div>
+
+    <div class="control-row">
+      <label>Variance</label>
+      <div style="flex:1">
+        <div class="variance-bar" id="variance-bar"></div>
+        <div class="info" id="variance-info"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
