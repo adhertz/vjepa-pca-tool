@@ -1,0 +1,25 @@
+[project]
+name = "vjepa-pca-tool"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "av>=17.0.0",
+    "einops>=0.8.2",
+    "matplotlib>=3.10.8",
+    "numpy>=2.4.4",
+    "timm>=1.0.26",
+    "torch>=2.11.0",
+    "torchvision>=0.26.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+]
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: marks tests that download models (deselect with '-m \"not slow\"')",
+]

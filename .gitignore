@@ -1,0 +1,17 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Output artifacts
+*.png
+examples/*.mp4
+
+# uv init boilerplate
+main.py
