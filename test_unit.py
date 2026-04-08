@@ -2,6 +2,7 @@
 
 import os
 
+import av
 import matplotlib
 matplotlib.use("Agg")
 
@@ -15,6 +16,7 @@ from run import (
     get_device,
     load_video_frames,
     preprocess,
+    render_video,
     visualize,
     PATCHES_PER_SIDE,
     TUBELET_SIZE,
@@ -128,3 +130,51 @@ class TestVisualize:
 
         assert os.path.isfile(output_path)
         assert os.path.getsize(output_path) > 0
+
+
+class TestRenderVideo:
+    def test_saves_video(self, synthetic_video, tmp_path):
+        frames = load_video_frames(synthetic_video, num_frames=8)
+        num_temporal = 8 // TUBELET_SIZE
+        import torchvision.transforms.functional as TF
+        original_frames = TF.resize(frames, [IMG_SIZE, IMG_SIZE], antialias=True)
+        pca_maps = np.random.rand(num_temporal, PATCHES_PER_SIDE, PATCHES_PER_SIDE, 3).astype(np.float32)
+
+        output_path = str(tmp_path / "test_output.mp4")
+        render_video(original_frames, pca_maps, num_temporal, output_path, fps=8)
+
+        assert os.path.isfile(output_path)
+        assert os.path.getsize(output_path) > 0
+
+    def test_video_has_correct_frame_count(self, synthetic_video, tmp_path):
+        num_frames = 8
+        frames = load_video_frames(synthetic_video, num_frames=num_frames)
+        num_temporal = num_frames // TUBELET_SIZE
+        import torchvision.transforms.functional as TF
+        original_frames = TF.resize(frames, [IMG_SIZE, IMG_SIZE], antialias=True)
+        pca_maps = np.random.rand(num_temporal, PATCHES_PER_SIDE, PATCHES_PER_SIDE, 3).astype(np.float32)
+
+        output_path = str(tmp_path / "test_frames.mp4")
+        render_video(original_frames, pca_maps, num_temporal, output_path, fps=8)
+
+        # Verify frame count by reading back
+        container = av.open(output_path)
+        decoded = list(container.decode(video=0))
+        container.close()
+        assert len(decoded) == num_frames
+
+    def test_video_is_double_width(self, synthetic_video, tmp_path):
+        frames = load_video_frames(synthetic_video, num_frames=8)
+        num_temporal = 8 // TUBELET_SIZE
+        import torchvision.transforms.functional as TF
+        original_frames = TF.resize(frames, [IMG_SIZE, IMG_SIZE], antialias=True)
+        pca_maps = np.random.rand(num_temporal, PATCHES_PER_SIDE, PATCHES_PER_SIDE, 3).astype(np.float32)
+
+        output_path = str(tmp_path / "test_width.mp4")
+        render_video(original_frames, pca_maps, num_temporal, output_path, fps=8)
+
+        container = av.open(output_path)
+        stream = container.streams.video[0]
+        assert stream.width == IMG_SIZE * 2
+        assert stream.height == IMG_SIZE
+        container.close()

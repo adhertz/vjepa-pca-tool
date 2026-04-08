@@ -96,3 +96,25 @@ class TestFullPipeline:
         assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
         assert os.path.isfile(output_path)
         assert os.path.getsize(output_path) > 1000
+
+    def test_cli_video_output(self, tmp_path):
+        png_path = str(tmp_path / "cli_test.png")
+        video_path = str(tmp_path / "cli_test_output.mp4")
+        result = subprocess.run(
+            [
+                sys.executable,
+                "run.py",
+                self.video_path,
+                "--num-frames", "8",
+                "--output", png_path,
+                "--video-output", video_path,
+                "--no-show",
+                "--device", "cpu",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
+        assert os.path.isfile(video_path)
+        assert os.path.getsize(video_path) > 1000

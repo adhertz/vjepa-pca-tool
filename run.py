@@ -38,6 +38,8 @@ def parse_args(argv=None):
     parser.add_argument("--device", type=str, default=None, help="Device to use (default: auto-detect mps/cpu)")
     parser.add_argument("--output", type=str, default="pca_visualization.png", help="Output image path")
     parser.add_argument("--no-show", action="store_true", help="Don't display the plot, just save it")
+    parser.add_argument("--video-output", type=str, default=None, help="Output side-by-side video path (e.g. output.mp4)")
+    parser.add_argument("--fps", type=int, default=8, help="FPS for video output (default: 8)")
     return parser.parse_args(argv)
 
 
@@ -262,6 +264,57 @@ def visualize(original_frames, pca_maps, num_temporal, output_path, show=True):
     plt.close(fig)
 
 
+def render_video(original_frames, pca_maps, num_temporal, output_path, fps=8):
+    """Render a side-by-side video: original frames on the left, PCA maps on the right.
+
+    Each temporal PCA position corresponds to TUBELET_SIZE original frames.
+    The PCA map is held constant for both frames in each pair.
+
+    Args:
+        original_frames: (T, 3, H, W) tensor in [0, 1], resized to IMG_SIZE
+        pca_maps: (num_temporal, h_patches, w_patches, 3) numpy array in [0, 1]
+        num_temporal: T // TUBELET_SIZE
+        output_path: path to save the video
+        fps: frames per second for the output video
+    """
+    from PIL import Image
+
+    h, w = IMG_SIZE, IMG_SIZE
+    canvas_w = w * 2  # side by side
+
+    container = av.open(output_path, mode="w")
+    stream = container.add_stream("mpeg4", rate=fps)
+    stream.width = canvas_w
+    stream.height = h
+    stream.pix_fmt = "yuv420p"
+
+    num_original = original_frames.shape[0]
+
+    for i in range(num_original):
+        # Original frame -> uint8 RGB
+        frame_np = (original_frames[i].permute(1, 2, 0).numpy() * 255).clip(0, 255).astype(np.uint8)
+
+        # Corresponding PCA map (each PCA position covers TUBELET_SIZE frames)
+        t_idx = min(i // TUBELET_SIZE, num_temporal - 1)
+        pca_small = pca_maps[t_idx]  # (24, 24, 3) float in [0,1]
+        # Upscale PCA map to match frame size using PIL for clean bilinear
+        pca_uint8 = (pca_small * 255).clip(0, 255).astype(np.uint8)
+        pca_img = Image.fromarray(pca_uint8).resize((w, h), Image.Resampling.BILINEAR)
+        pca_np = np.array(pca_img)
+
+        # Compose side by side
+        canvas = np.concatenate([frame_np, pca_np], axis=1)
+        video_frame = av.VideoFrame.from_ndarray(canvas, format="rgb24")
+        for packet in stream.encode(video_frame):
+            container.mux(packet)
+
+    # Flush
+    for packet in stream.encode():
+        container.mux(packet)
+    container.close()
+    print(f"Saved video to {output_path}")
+
+
 def main(argv=None):
     args = parse_args(argv)
 
@@ -301,9 +354,14 @@ def main(argv=None):
     print("Computing PCA...")
     pca_maps = compute_pca_features(features, num_temporal)
 
-    # Visualize
+    # Visualize (static image)
     print("Generating visualization...")
     visualize(original_frames, pca_maps, num_temporal, args.output, show=not args.no_show)
+
+    # Video output (side-by-side)
+    if args.video_output:
+        print("Rendering side-by-side video...")
+        render_video(original_frames, pca_maps, num_temporal, args.video_output, fps=args.fps)
 
 
 if __name__ == "__main__":
