@@ -34,7 +34,7 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="V-JEPA 2.1 PCA Feature Visualization")
     parser.add_argument("video_path", help="Path to input video file")
-    parser.add_argument("--num-frames", type=int, default=16, help="Number of frames to sample (default: 16)")
+    parser.add_argument("--num-frames", type=int, default=64, help="Number of frames to sample (default: 64)")
     parser.add_argument("--device", type=str, default=None, help="Device to use (default: auto-detect mps/cpu)")
     parser.add_argument("--output", type=str, default="pca_visualization.png", help="Output image path")
     parser.add_argument("--no-show", action="store_true", help="Don't display the plot, just save it")
