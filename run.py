@@ -280,13 +280,17 @@ def render_video(original_frames, pca_maps, num_temporal, output_path, fps=8):
     from PIL import Image
 
     h, w = IMG_SIZE, IMG_SIZE
-    canvas_w = w * 2  # side by side
+    # Ensure even dimensions for yuv420p (already even at 384, but be safe)
+    canvas_h = h if h % 2 == 0 else h + 1
+    canvas_w = (w * 2) if (w * 2) % 2 == 0 else (w * 2) + 1
 
     container = av.open(output_path, mode="w")
-    stream = container.add_stream("mpeg4", rate=fps)
+    stream = container.add_stream("libx264", rate=fps)
     stream.width = canvas_w
-    stream.height = h
+    stream.height = canvas_h
     stream.pix_fmt = "yuv420p"
+    # High quality encoding
+    stream.options = {"crf": "18", "preset": "medium"}
 
     num_original = original_frames.shape[0]
 
